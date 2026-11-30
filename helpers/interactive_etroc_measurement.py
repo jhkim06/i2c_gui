@@ -35,6 +35,10 @@ class SessionMetadata:
     probe_trial: int
     bv_trial: int = 0
 
+    @property
+    def hybrid_flag(self) -> str:
+        return "--is-hybrid" if self.sample_type == "Hybrid" else "--no-is-hybrid"
+
     def plot_footer(self, *, bv_contacted: bool) -> str:
         stage = "BV tip contacted; BV=0 V" if bv_contacted else "Probe only; BV tip not contacted"
         return (f"Operator: {self.operator} | {self.sample_type} | "
@@ -132,11 +136,15 @@ class EtrocController:
         command = [
             sys.executable, str(HELPERS_DIR / "i2c_test_with_rpi.py"),
             "--chip_name", metadata.sample_name,
+            metadata.hybrid_flag,
+            "--with-bv-tip" if bv_contacted else "--no-with-bv-tip",
             "--plot-footer-metadata", metadata.plot_footer(bv_contacted=bv_contacted),
             #"--measure-1v2", "--psu-device", self.psu_device,
             "--stop-after-10-scan-failures", 
             #"--no-show-plots",
         ]
+        if bv_contacted:
+            command.append("--bv=0")
         print("Starting ETROC auto-calibration")
         return self.run_script(command)
 
@@ -145,6 +153,8 @@ class EtrocController:
             sys.executable, str(HELPERS_DIR / "smu_etroc_calibration_loop.py"),
             "--config", str(self.iv_config),
             "--chip-name", metadata.sample_name,
+            metadata.hybrid_flag,
+            "--with-bv-tip",
             "--plot-footer-metadata", metadata.iv_plot_footer(),
         ]
         print(f"Starting IV scan using {self.iv_config}")

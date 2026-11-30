@@ -212,6 +212,9 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(controller.calibrate(metadata, bv_contacted=True))
             cal_command = run.call_args.args[0]
             self.assertIn("--stop-after-10-scan-failures", cal_command)
+            self.assertIn("--is-hybrid", cal_command)
+            self.assertIn("--with-bv-tip", cal_command)
+            self.assertIn("--bv=0", cal_command)
             self.assertEqual(cal_command[cal_command.index("--chip_name") + 1], "H1")
             self.assertNotIn("--save_notes", cal_command)
             footer = cal_command[cal_command.index("--plot-footer-metadata") + 1]
@@ -219,11 +222,15 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("BV=0 V", footer)
             self.assertTrue(controller.calibrate(metadata, bv_contacted=False))
             probe_command = run.call_args.args[0]
+            self.assertIn("--no-with-bv-tip", probe_command)
+            self.assertFalse(any(arg.startswith("--bv") for arg in probe_command))
             probe_footer = probe_command[probe_command.index("--plot-footer-metadata") + 1]
             self.assertIn("Probe only; BV tip not contacted", probe_footer)
             self.assertNotIn("BV=0 V", probe_footer)
             self.assertTrue(controller.iv_scan(metadata))
             iv_command = run.call_args.args[0]
+            self.assertIn("--is-hybrid", iv_command)
+            self.assertIn("--with-bv-tip", iv_command)
             self.assertEqual(iv_command[iv_command.index("--config") + 1], "/tmp/iv.json")
             self.assertEqual(iv_command[iv_command.index("--chip-name") + 1], "H1")
             self.assertNotIn("--save-notes", iv_command)

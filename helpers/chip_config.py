@@ -36,7 +36,8 @@ i2c_conn.config_chips(
 
 ### Save BL and NW
 now = datetime.datetime.now().isoformat(sep=' ', timespec='seconds')
-i2c_conn.save_baselines(hist_dir='/home/daq/ETROC2/ETROC-History/CERN_May2025_Jordi', save_notes=f'{now}')
+i2c_conn.save_baselines(hist_dir='/home/daq/ETROC2/ETROC-History/CERN_May2025_Jordi', save_notes=f'{now}',
+                       is_hybrid=False, with_bv_tip=False)
 
 ### Define pixels of interest
 qinj_test = True

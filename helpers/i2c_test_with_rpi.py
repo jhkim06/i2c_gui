@@ -7,6 +7,7 @@ import subprocess
 import sys
 import numpy as np
 from tqdm import tqdm
+from baseline_history import validate_bias_metadata
 from keysight_e36312a_monitor import KeysightRailMonitor
 
 
@@ -17,6 +18,11 @@ parser = argparse.ArgumentParser(description="ETROC calibration script")
 
 parser.add_argument("--chip_name", type=str, default="test", help="Name of the chip")
 parser.add_argument("--save_notes", type=str, default="", help="Extra notes for saving")
+parser.add_argument("--is-hybrid", action=argparse.BooleanOptionalAction, default=None,
+                    help="Whether the sample is an ETROC+LGAD hybrid")
+parser.add_argument("--with-bv-tip", action=argparse.BooleanOptionalAction, default=None,
+                    help="Whether the LGAD bias tip is contacted")
+parser.add_argument("--bv", type=float, help="Signed LGAD bias in volts")
 parser.add_argument("--plot-footer-metadata", type=str, default="",
                     help="Optional text shown once at the bottom center of each BL/NW figure; independent of --save_notes")
 parser.add_argument("--measure-1v2", action="store_true", help="Record Keysight CH1 measured voltage/current for each calibrated pixel")
@@ -55,6 +61,7 @@ if args.defer_bl_nw_plots and not args.no_show_plots:
     parser.error("--defer-bl-nw-plots requires --no-show-plots")
 
 try:
+    validate_bias_metadata(args.with_bv_tip, args.bv)
     _, output_dir, _ = helpers.measurement_output_paths()
 except ValueError as exc:
     parser.error(str(exc))
@@ -114,7 +121,8 @@ full_notes = f"{args.save_notes}" if args.save_notes else now
 preview_paths = i2c_conn.save_baselines(hist_dir=output_dir, save_notes=full_notes,
                                        preview_plots=not args.no_show_plots,
                                        plot_footer_metadata=args.plot_footer_metadata,
-                                       defer_plots=args.defer_bl_nw_plots)
+                                       defer_plots=args.defer_bl_nw_plots,
+                                       is_hybrid=args.is_hybrid, with_bv_tip=args.with_bv_tip, bv=args.bv)
 
 if not args.no_show_plots:
     if os.environ.get("DISPLAY") or os.environ.get("TMUX"):

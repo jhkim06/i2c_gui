@@ -16,6 +16,7 @@ import pandas as pd
 from pathlib import Path
 from tqdm import tqdm
 
+from baseline_history import append_scan
 from i2c_rpi_helper import RPI_I2C_Helper 
 
 
@@ -1101,9 +1102,11 @@ class i2c_connection():
             preview_plots: bool = False,
             plot_footer_metadata: str = "",
             defer_plots: bool = False,
+            *,
+            is_hybrid: bool | None = None,
+            with_bv_tip: bool | None = None,
+            bv: float | None = None,
         ):
-
-        import sqlite3
 
         _, configured_output_dir, _ = measurement_output_paths()
         save_mother_path = Path(hist_dir) if hist_dir is not None else configured_output_dir
@@ -1134,31 +1137,17 @@ class i2c_connection():
 
             ### Save baseline into SQL
             current_df.loc[:, "save_notes"] = save_notes
-            with sqlite3.connect(outfile) as sqlconn:
-                if 'rail_meas_current_A' in current_df.columns:
-                    from keysight_e36312a_monitor import ensure_baseline_rail_columns
-                    ensure_baseline_rail_columns(sqlconn)
-                start_rowid = None
-                if defer_plots:
-                    table_exists = sqlconn.execute(
-                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='baselines'"
-                    ).fetchone()
-                    start_rowid = (sqlconn.execute(
-                        'SELECT COALESCE(MAX(rowid), 0) FROM baselines'
-                    ).fetchone()[0] + 1) if table_exists else 1
-                current_df.to_sql('baselines', sqlconn, if_exists='append', index=False)
-                if defer_plots:
-                    end_rowid = sqlconn.execute('SELECT MAX(rowid) FROM baselines').fetchone()[0]
+            pixels = current_df.astype(object).where(current_df.notna(), None).to_dict("records")
+            scan_id = append_scan(outfile, chip_name, timestamp, pixels, is_hybrid=is_hybrid,
+                                  with_bv_tip=with_bv_tip, bv=bv)
+            print(f"Saved BL/NW scan {scan_id} for {chip_name}")
 
             if defer_plots:
-                if end_rowid - start_rowid + 1 != len(current_df):
-                    raise RuntimeError('Cannot identify exact SQLite rows for deferred BL/NW plots')
                 job_dir = save_mother_path / 'deferred_bl_nw_plots'
                 job_dir.mkdir(exist_ok=True, parents=True)
                 job_path = job_dir / f'{uuid.uuid4().hex}.json'
                 job = {
-                    'sqlite_path': str(outfile.resolve()), 'rowid_start': start_rowid,
-                    'rowid_end': end_rowid, 'row_count': len(current_df),
+                    'sqlite_path': str(outfile.resolve()), 'scan_id': scan_id, 'row_count': len(current_df),
                     'chip_name': chip_name, 'figure_dirs': [str(path.resolve()) for path in chip_fig_outdirs],
                     'timestamp': timestamp, 'save_notes': save_notes,
                     'plot_footer_metadata': plot_footer_metadata,

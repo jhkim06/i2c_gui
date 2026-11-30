@@ -41,15 +41,26 @@ class DeferredBLNWTests(unittest.TestCase):
                 connection.chip_addresses = [0x60]
                 connection.chip_names = ["H1"]
                 jobs = []
-                for baseline in (100, 500):
+                for baseline, contacted, bv in ((100, False, None), (500, True, -100.0)):
                     connection.BL_df = {0x60: fake_scan(baseline)}
                     captured = io.StringIO()
                     with contextlib.redirect_stdout(captured):
                         connection.save_baselines(hist_dir=root / "output", save_notes="BV=-100V",
-                                                  defer_plots=True)
+                                                  defer_plots=True, is_hybrid=True,
+                                                  with_bv_tip=contacted, bv=bv)
                     jobs.append(Path(captured.getvalue().split("DEFERRED_BL_NW_JOB=")[1].splitlines()[0]))
                 self.assertFalse(list((root / "figures").rglob("*.png")))
-                self.assertEqual(json.loads(jobs[1].read_text())["row_count"], 256)
+                job = json.loads(jobs[1].read_text())
+                self.assertEqual(job["row_count"], 256)
+                with sqlite3.connect(root / "output" / "BaselineHistory.sqlite") as db:
+                    scans = db.execute(
+                        "SELECT scan_id, isHybrid, withBVtip, BV, isOfficial FROM baseline_scans ORDER BY scan_id"
+                    ).fetchall()
+                    self.assertEqual([scan[1:] for scan in scans], [(1, 0, None, 0), (1, 1, -100.0, 0)])
+                    self.assertEqual(job["scan_id"], scans[1][0])
+                    self.assertEqual(db.execute(
+                        "SELECT scan_id, count(*) FROM baselines GROUP BY scan_id ORDER BY scan_id"
+                    ).fetchall(), [(scan[0], 256) for scan in scans])
 
                 with patch.object(i2c_connection, "make_BL_NW_2D_maps", return_value=root / "map.png") as map_plot, \
                      patch.object(i2c_connection, "make_BL_NW_1D_hists", return_value=root / "hist.png") as hist_plot, \

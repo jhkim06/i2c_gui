@@ -391,6 +391,9 @@ def run_calibration(
     output_dir: Path,
     timeout_s: float | None,
     defer_bl_nw_plots: bool = False,
+    is_hybrid: bool | None = None,
+    with_bv_tip: bool | None = None,
+    bv: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     cmd = [
         python_exe,
@@ -405,6 +408,12 @@ def run_calibration(
         cmd.append("--defer-bl-nw-plots")
     if plot_footer_metadata:
         cmd.extend(["--plot-footer-metadata", plot_footer_metadata])
+    if is_hybrid is not None:
+        cmd.append("--is-hybrid" if is_hybrid else "--no-is-hybrid")
+    if with_bv_tip is not None:
+        cmd.append("--with-bv-tip" if with_bv_tip else "--no-with-bv-tip")
+    if bv is not None:
+        cmd.append(f"--bv={bv}")
 
     start_line = f"$ {' '.join(cmd)}\n\n"
     log_fh = None
@@ -653,6 +662,7 @@ def save_iv_rows_sqlite(sqlite_path: Path, rows: list[dict[str, object]]) -> Non
 
     sqlite_path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(sqlite_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS iv_measurements (
@@ -696,6 +706,29 @@ def save_iv_rows_sqlite(sqlite_path: Path, rows: list[dict[str, object]]) -> Non
             if column_name not in existing_columns:
                 conn.execute(f"ALTER TABLE iv_measurements ADD COLUMN {column_name} {column_type}")
 
+        runs_table_exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'iv_runs'"
+        ).fetchone()
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS iv_runs (
+                run_timestamp TEXT PRIMARY KEY NOT NULL,
+                isOfficial INTEGER NOT NULL DEFAULT 0 CHECK (isOfficial IN (0, 1))
+            )
+        """)
+        if "isOfficial" in existing_columns:
+            conn.execute("""
+                INSERT INTO iv_runs (run_timestamp, isOfficial)
+                SELECT run_timestamp, MAX(isOfficial) FROM iv_measurements GROUP BY run_timestamp
+                ON CONFLICT(run_timestamp) DO UPDATE SET
+                    isOfficial = MAX(iv_runs.isOfficial, excluded.isOfficial)
+            """)
+            conn.execute("ALTER TABLE iv_measurements DROP COLUMN isOfficial")
+        elif not runs_table_exists:
+            conn.execute("INSERT INTO iv_runs (run_timestamp) SELECT DISTINCT run_timestamp FROM iv_measurements")
+
+        run_timestamps = {row["run_timestamp"] for row in rows}
+        conn.executemany("INSERT OR IGNORE INTO iv_runs (run_timestamp) VALUES (?)",
+                         ((stamp,) for stamp in run_timestamps))
         conn.executemany(
             """
             INSERT OR REPLACE INTO iv_measurements (
@@ -874,6 +907,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-voltage-wait", action="store_true", help="Do not wait for drivers with VMON support to reach requested voltage before current read")
     parser.add_argument("--voltage-tolerance", type=float, default=None, help="Voltage tolerance for VMON wait [V]. Default/config: 1.0")
     parser.add_argument("--chip-name", default=None, help="chip_name argument passed to i2c_test_with_rpi.py")
+    parser.add_argument("--is-hybrid", action=argparse.BooleanOptionalAction, default=None,
+                        help="Whether the sample is an ETROC+LGAD hybrid")
+    parser.add_argument("--with-bv-tip", action=argparse.BooleanOptionalAction, default=None,
+                        help="Whether the LGAD bias tip is contacted")
     parser.add_argument("--save-notes", default=None, help="Base BL/NW plot note; the bias voltage is appended as BV=<voltage>V.")
     parser.add_argument("--plot-footer-metadata", default=None, help="Optional metadata shown once at the bottom of each BL/NW plot")
     parser.add_argument("--i2c-script", type=Path, default=None, help="Path to i2c_test_with_rpi.py")
@@ -918,6 +955,8 @@ def main() -> int:
     voltage_tolerance = float(cfg_value(config, "voltage_tolerance", args.voltage_tolerance, 1.0))
     cycle_delay = float(cfg_value(config, "cycle_delay", args.cycle_delay, DEFAULT_CYCLE_DELAY))
     chip_name = str(cfg_value(config, "chip_name", args.chip_name, DEFAULT_CHIP_NAME))
+    is_hybrid = cfg_value(config, "is_hybrid", args.is_hybrid, None)
+    with_bv_tip = cfg_value(config, "with_bv_tip", args.with_bv_tip, None)
     save_notes = str(cfg_value(config, "save_notes", args.save_notes, ""))
     plot_footer_metadata = str(cfg_value(config, "plot_footer_metadata", args.plot_footer_metadata, ""))
     i2c_script = Path(cfg_value(config, "i2c_script", args.i2c_script, DEFAULT_I2C_SCRIPT))
@@ -1193,6 +1232,9 @@ def main() -> int:
                         output_dir=output_dir,
                         timeout_s=calibration_timeout,
                         defer_bl_nw_plots=not args.no_defer_bl_nw_plots,
+                        is_hybrid=is_hybrid,
+                        with_bv_tip=with_bv_tip,
+                        bv=voltage if smu is not None and with_bv_tip is not False else None,
                     )
                     for line in proc.stdout.splitlines():
                         if line.startswith("DEFERRED_BL_NW_JOB="):

@@ -17,10 +17,12 @@ def render_job(job_path: Path) -> list[Path]:
     job = json.loads(job_path.read_text(encoding="utf-8"))
     sqlite_path = Path(job["sqlite_path"])
     with sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True) as connection:
-        scan = pd.read_sql_query(
-            "SELECT * FROM baselines WHERE rowid BETWEEN ? AND ? ORDER BY rowid",
-            connection, params=(job["rowid_start"], job["rowid_end"]),
-        )
+        if "scan_id" in job:
+            scan = pd.read_sql_query("SELECT * FROM baselines WHERE scan_id = ? ORDER BY rowid",
+                                     connection, params=(job["scan_id"],))
+        else:
+            scan = pd.read_sql_query("SELECT * FROM baselines WHERE rowid BETWEEN ? AND ? ORDER BY rowid",
+                                     connection, params=(job["rowid_start"], job["rowid_end"]))
     if len(scan) != job["row_count"] or len(scan) != 256 or scan["chip_name"].nunique() != 1 or scan["chip_name"].iloc[0] != job["chip_name"]:
         raise ValueError(f"Saved BL/NW rows do not match deferred job: {job_path}")
     if set(zip(scan["row"], scan["col"])) != {(row, col) for row in range(16) for col in range(16)}:

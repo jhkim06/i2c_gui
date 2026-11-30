@@ -84,10 +84,19 @@ windows still open outside the terminal UI when a display is available.
 Auto-calibration calls `i2c_test_with_rpi.py` with the optional
 10-consecutive-ScanDone-timeout cutoff enabled. It passes operator, sample type,
 contact trials, and contact state through `--plot-footer-metadata`, placing that
-text once at the bottom center of each BL/NW 2D and 1D figure. It does not pass
-`--save_notes`; the calibration script retains its existing notes, plot-title,
-and SQLite behavior. BV-menu calibration starts without an additional bias
-confirmation prompt; its plot footer labels the contacted-tip state as `BV=0 V`.
+text once at the bottom center of each BL/NW 2D and 1D figure. The calibration
+script supplies the default save notes. BV-menu calibration starts at the
+existing zero-bias stage and its plot footer labels that stage as `BV=0 V`.
+
+Each new BL/NW scan gets a `scan_id` in `BaselineHistory.sqlite`. The
+`baseline_scans` table records `isHybrid`, `withBVtip`, `BV` in volts, and
+`isOfficial`, which starts as `False`. The pixel rows in `baselines` refer to
+the scan by `scan_id`. Existing pixel rows have `NULL` for `scan_id`.
+Probe-only scans record `NULL` for `BV`, contacted-tip calibration records
+`0.0`, and IV calibration records the signed setpoint when bias is applied.
+For direct calibrations, use `--is-hybrid` or `--no-is-hybrid`,
+`--with-bv-tip` or `--no-with-bv-tip`, and `--bv` when the voltage is known.
+Omitted hardware metadata is stored as `NULL`.
 
 IV calls `smu_etroc_calibration_loop.py` with
 `iv_configs/experiment_smu_voltage_scan_keithley_2400.json`.
