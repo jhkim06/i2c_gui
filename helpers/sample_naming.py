@@ -16,5 +16,12 @@ def canonical_sample_name(value: str) -> str:
     prefix = value.split(":", 1)[0].strip()
     match = _INPUT_NAME.fullmatch(prefix)
     if match is None:
-        raise ValueError("Use W##-number or W##_### (for example W15-19)")
-    return f"W{match['wafer']}_{int(match['number']):03d}"
+        match = re.search(r"^[^:]+", value)
+        if match :
+            prefix = match.group()
+            result = re.sub(r"-", "_", prefix)
+            return result
+        else:
+            raise ValueError("Use W##-number or W##_### (for example W15-19)")
+    else:
+        return f"W{match['wafer']}_{int(match['number']):03d}"
