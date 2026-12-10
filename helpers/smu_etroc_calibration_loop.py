@@ -805,6 +805,18 @@ def select_iv_sweep_rows(rows: list[dict[str, object]], sweep: str) -> list[dict
     raise ValueError(f"Unsupported IV sweep selection: {sweep!r}")
 
 
+def iv_curve_points(rows: list[dict[str, object]], sweep: str) -> list[tuple[float, float]]:
+    """Return sorted IV points as voltage magnitude (V) and current magnitude (µA)."""
+    return sorted(
+        (abs(float(row["applied_voltage_V"])), abs(float(row["before_current_A"])) * 1e6)
+        for row in select_iv_sweep_rows(rows, sweep)
+    )
+
+
+IV_FIGSIZE = (8, 6)
+IV_PLOT_MARGINS = {"left": 0.145, "right": 0.95, "top": 0.90, "bottom": 0.15}
+
+
 def plot_iv_curve(
     rows: list[dict[str, object]],
     plot_path: Path,
@@ -812,25 +824,21 @@ def plot_iv_curve(
     chip_name: str,
     save_notes: str,
     sweep: str = "up",
+    reference: tuple[str, tuple[tuple[float, float], ...]] | None = None,
+    log_current: bool = False,
+    limit_reference_to_hybrid: bool = False,
 ) -> Path | None:
-    """Draw an IV curve from pre-calibration SMU current readings."""
+    """Draw SMU current readings and, optionally, a reference in V and µA."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import mplhep as hep
 
-    selected_rows = select_iv_sweep_rows(rows, sweep)
-    if not selected_rows:
+    points = iv_curve_points(rows, sweep)
+    if not points:
         return
 
-    points = sorted(
-        (
-            abs(float(row["applied_voltage_V"])),
-            abs(float(row["before_current_A"])) * 1e6,
-        )
-        for row in selected_rows
-    )
     hv = [point[0] for point in points]
     current_uA = [point[1] for point in points]
 
@@ -839,9 +847,21 @@ def plot_iv_curve(
     # does not accidentally change the style of subsequent figures.
     with matplotlib.rc_context():
         hep.style.use("CMS")
-        fig, ax = plt.subplots(figsize=(8, 6))
+        fig, ax = plt.subplots(figsize=IV_FIGSIZE)
         try:
-            ax.plot(hv, current_uA, "o-", color="#4285F4", linewidth=2.0, markersize=4)
+            hybrid_label = f"Hybrid {chip_name}" if reference else None
+            hybrid_current = [value if value > 0 else float("nan") for value in current_uA] if log_current else current_uA
+            ax.plot(hv, hybrid_current, "o-", color="#4285F4", linewidth=2.0, markersize=4, label=hybrid_label)
+            if reference is not None:
+                label, reference_points = reference
+                ref_hv, ref_current = zip(*reference_points)
+                ax.plot(ref_hv, ref_current, "s--", color="#b55224", linewidth=1.4,
+                        markersize=3, label=label)
+                ax.legend(fontsize=10)
+                if (limit_reference_to_hybrid or not log_current) and max(hv) > 0:
+                    ax.set_xlim(0, max(hv))
+            if log_current:
+                ax.set_yscale("log", nonpositive="mask")
             ax.set_xlabel("Bias Voltage (V)", fontsize=16)
             ax.set_ylabel("Current (μA)", fontsize=16)
             ax.tick_params(axis="both", labelsize=13)
@@ -851,7 +871,7 @@ def plot_iv_curve(
                         ha="right", va="bottom", fontsize=12)
             ax.grid(True, color="#d9d9d9", linewidth=1.0)
             ax.set_axisbelow(True)
-            fig.tight_layout()
+            fig.subplots_adjust(**IV_PLOT_MARGINS)
             plot_path.parent.mkdir(parents=True, exist_ok=True)
             fig.savefig(plot_path, dpi=150)
         finally:
